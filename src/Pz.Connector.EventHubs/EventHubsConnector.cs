@@ -43,7 +43,8 @@ public sealed class EventHubsConnector : IConnector, ISourceConnector, ISinkConn
 
     public string DatasetConfigSchema => """
         { "type": "object", "properties": {
-            "event_hub": { "type": "string" }, "start": { "type": "string" }, "encoding": { "enum": ["utf8", "base64"] } },
+            "event_hub": { "type": "string" }, "start": { "type": "string" }, "encoding": { "enum": ["utf8", "base64"] },
+            "fields": { "type": "object", "additionalProperties": { "type": "string" } }, "on_invalid": { "enum": ["fail", "keep"] } },
           "additionalProperties": false }
         """;
 

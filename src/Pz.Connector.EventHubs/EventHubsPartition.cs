@@ -62,7 +62,7 @@ internal sealed class EventHubsPartition(
         logger.LogDebug("eventhubs: {Hub}: {Partitions} partitions, {Unfinished} with events to read",
             hub, plans.Count, plans.Count(p => !p.Done));
 
-        var builder = new EnvelopeBatchBuilder(dataset.Encoding, options, redactor);
+        var builder = new EnvelopeBatchBuilder(dataset.Encoding, options, redactor, dataset.Fields);
         var idle = TimeSpan.FromSeconds(connection.IdleTimeoutSeconds);
         foreach (var plan in plans.Where(p => !p.Done))
         {

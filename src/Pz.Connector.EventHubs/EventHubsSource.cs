@@ -15,8 +15,7 @@ internal sealed class EventHubsSource(EventHubsConnectionConfig connection, IEve
 
     public ValueTask<DatasetSchema> GetSchemaAsync(DatasetSpec spec, CancellationToken ct)
     {
-        ParseDataset(spec);
-        return ValueTask.FromResult(new DatasetSchema(EnvelopeBatchBuilder.Schema));
+        return ValueTask.FromResult(new DatasetSchema(EnvelopeBatchBuilder.SchemaFor(ParseDataset(spec).Fields)));
     }
 
     public bool TryGetNativeScan(DatasetSpec spec, [NotNullWhen(true)] out NativeScan? scan)

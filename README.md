@@ -72,9 +72,17 @@ Against the [Event Hubs emulator](https://learn.microsoft.com/azure/event-hubs/o
         event_hub: orders        # optional; defaults to the entity name
         start: earliest          # earliest (default) | latest | 2026-01-01T00:00:00Z
         encoding: utf8           # utf8 (default) | base64
+        fields:                  # optional; read a JSON body into typed columns
+          order_id: bigint
+          customer.name: varchar
+          total: decimal
+          placed_at: timestamp
+          tags: varchar[]
+          extra: json
+        on_invalid: fail         # with fields: fail (default) | keep
 ```
 
-Every event lands as one row:
+Every event lands as one row. Without `fields:`:
 
 | column | type | |
 |---|---|---|
@@ -92,6 +100,19 @@ Decode in SQL: `json_extract_string(body, '$.customer')`, `json_extract_string(p
 '$.schema_version')`. With `encoding: utf8` a body that is not valid UTF-8 fails the read
 (`PZEH0205`), naming the event hub, partition and sequence number; switch that dataset to
 `base64`.
+
+**Typed columns.** With `fields:`, the body is read as a JSON object into the columns you declare, first and
+in that order. A name is the path inside the message (dotted for nested objects). Types are those of a
+`columns:` contract (`int`, `bigint`, `double`, `decimal`, `varchar`, `boolean`, `date`, `timestamp`, and
+nested `varchar[]`, `struct(...)`, `map(...)`), or `json` for any value as its text. The columns above
+follow, except `body`, each with a leading underscore (`_partition`, `_sequence_number`, ...), so that they
+cannot clash with the message's own names.
+
+A missing field, a null and an empty body are null. A body that is not a JSON object, or a value that does
+not fit its type, fails the read (`PZEH0208`) naming the event and the field, because nothing is rounded or
+turned into text to make it fit. One such event stops the feed at the same place every run. With
+`on_invalid: keep` it lands instead with every field null and its text in an extra column, `_invalid`
+(null for every good event; `base64:` and the bytes when it is not text), so you can filter on it.
 
 `start:` applies only to a partition with no stored sequence number: the first run,
 `pz run --full-refresh`, or a partition added since the token was written. It never re-applies to a
