@@ -12,7 +12,9 @@ namespace Pz.Connector.EventHubs;
 /// <see cref="ArrowBatchBuilder"/>, so batch buffers come from the pooled native allocator the
 /// engine expects. The body is text: UTF-8 decoded strictly (a byte sequence that is not UTF-8 is
 /// a refusal naming the event, never a replacement character -- silently altered data is worse
-/// than a stopped feed), or base64 when the dataset says so.</summary>
+/// than a stopped feed), or base64 when the dataset says so. With declared fields the body is read as JSON
+/// into those columns instead, and every other column of the envelope is prefixed with an underscore, since
+/// names such as <c>offset</c> and <c>properties</c> belong to the message then.</summary>
 internal sealed class EnvelopeBatchBuilder
 {
     public static readonly Schema Schema = new(
@@ -30,16 +32,29 @@ internal sealed class EnvelopeBatchBuilder
         new Field("content_type", StringType.Default, nullable: true),
     ], null);
 
+    private const int BodyColumn = 6;
+
+    private static readonly IReadOnlyList<Field> Metadata =
+        [.. Schema.FieldsList.Where((_, i) => i != BodyColumn).Select(f => new Field("_" + f.Name, f.DataType, f.IsNullable))];
+
+    public static IEnumerable<string> MetadataNames => Metadata.Select(f => f.Name);
+
+    public static Schema SchemaFor(JsonFields? fields) => fields is null ? Schema : new Schema([.. fields.Columns(), .. Metadata], null);
+
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly ArrowBatchBuilder _inner;
     private readonly PayloadEncoding _encoding;
     private readonly EventHubsRedactor _redactor;
-    private readonly object?[] _row = new object?[Schema.FieldsList.Count];
+    private readonly JsonFields? _fields;
+    private readonly object?[] _row;
 
-    public EnvelopeBatchBuilder(PayloadEncoding encoding, BatchOptions options, EventHubsRedactor redactor)
+    public EnvelopeBatchBuilder(PayloadEncoding encoding, BatchOptions options, EventHubsRedactor redactor, JsonFields? fields = null)
     {
-        _inner = new ArrowBatchBuilder(Schema, options.TargetBatchBytes, maxRowsPerBatch: options.MaxRowsPerBatch);
+        var schema = SchemaFor(fields);
+        _fields = fields;
+        _row = new object?[schema.FieldsList.Count];
+        _inner = new ArrowBatchBuilder(schema, options.TargetBatchBytes, maxRowsPerBatch: options.MaxRowsPerBatch);
         _encoding = encoding;
         _redactor = redactor;
     }
@@ -53,16 +68,41 @@ internal sealed class EnvelopeBatchBuilder
     // Append for the split to land at the configured row/byte boundary rather than only at Flush.
     public void Append(string eventHub, string partition, ReceivedEvent e)
     {
-        _row[0] = eventHub;
-        _row[1] = partition;
-        _row[2] = e.SequenceNumber;
-        _row[3] = e.Offset;
-        _row[4] = e.EnqueuedTime.ToUniversalTime();
-        _row[5] = e.PartitionKey;
-        _row[6] = Decode(e.Body, eventHub, partition, e.SequenceNumber);
-        _row[7] = PropertiesToJson(e.Properties);
-        _row[8] = e.ContentType;
+        var c = _fields is null ? 0 : AppendFields(_fields, eventHub, partition, e);
+        _row[c++] = eventHub;
+        _row[c++] = partition;
+        _row[c++] = e.SequenceNumber;
+        _row[c++] = e.Offset;
+        _row[c++] = e.EnqueuedTime.ToUniversalTime();
+        _row[c++] = e.PartitionKey;
+        if (_fields is null)
+        {
+            _row[c++] = Decode(e.Body, eventHub, partition, e.SequenceNumber);
+        }
+
+        _row[c++] = PropertiesToJson(e.Properties);
+        _row[c] = e.ContentType;
         _inner.AppendRow(_row);
+    }
+
+    /// <summary>The declared fields, and the count of columns they filled.</summary>
+    private int AppendFields(JsonFields fields, string eventHub, string partition, ReceivedEvent e)
+    {
+        var problem = fields.Read(e.Body, _row, 0);
+        var next = fields.Fields.Count;
+        if (fields.OnInvalid == InvalidMessage.Keep)
+        {
+            _row[next++] = problem is null ? null : TryUtf8(e.Body) ?? "base64:" + Convert.ToBase64String(e.Body);
+        }
+        else if (problem is not null)
+        {
+            throw EventHubsErrors.Fatal(Codes.BodyInvalid,
+                $"event hub '{eventHub}' partition {partition} sequence number {e.SequenceNumber}: the event body {problem}; " +
+                "fix the type under `fields:`, declare the field as json, or set `on_invalid: keep` to land such events with their text in `_invalid`",
+                _redactor);
+        }
+
+        return next;
     }
 
     public bool TryTakeBatch(out RecordBatch? batch) => _inner.TryTakeBatch(out batch);

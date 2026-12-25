@@ -11,17 +11,18 @@ internal sealed record StartPosition(StartKind Kind, DateTimeOffset? Timestamp);
 
 internal enum PayloadEncoding { Utf8, Base64 }
 
-/// <summary>Per-dataset read options: <c>event_hub</c> (defaults to the entity name), <c>start</c>, <c>encoding</c>.</summary>
-internal sealed record EventHubsDatasetConfig(string EventHub, StartPosition Start, PayloadEncoding Encoding)
+/// <summary>Per-dataset read options: <c>event_hub</c> (defaults to the entity name), <c>start</c>,
+/// <c>encoding</c>, and <c>fields</c> with <c>on_invalid</c> (<see cref="JsonFields"/>).</summary>
+internal sealed record EventHubsDatasetConfig(string EventHub, StartPosition Start, PayloadEncoding Encoding, JsonFields? Fields = null)
 {
-    private static readonly string[] KnownKeys = ["event_hub", "start", "encoding"];
+    private static readonly string[] KnownKeys = ["event_hub", "start", "encoding", "fields", "on_invalid"];
 
     public static EventHubsDatasetConfig? Parse(DatasetSpec spec, List<string> errors)
     {
         var start = errors.Count;
         foreach (var key in spec.Options.Keys.Where(k => !KnownKeys.Contains(k, StringComparer.Ordinal)))
         {
-            errors.Add($"dataset '{spec.Dataset}': unknown read option '{key}'; known: event_hub, start, encoding");
+            errors.Add($"dataset '{spec.Dataset}': unknown read option '{key}'; known: {string.Join(", ", KnownKeys)}");
         }
 
         var eventHub = spec.Dataset;
@@ -68,7 +69,14 @@ internal sealed record EventHubsDatasetConfig(string EventHub, StartPosition Sta
             };
         }
 
-        return errors.Count == start ? new EventHubsDatasetConfig(eventHub, position, encoding) : null;
+        var fields = JsonFields.Parse(spec.Options.GetValueOrDefault("fields"), spec.Options.GetValueOrDefault("on_invalid"),
+            EnvelopeBatchBuilder.MetadataNames, $"dataset '{spec.Dataset}'", errors);
+        if (fields is not null && encoding == PayloadEncoding.Base64)
+        {
+            errors.Add($"dataset '{spec.Dataset}': 'fields' reads the body as JSON; remove 'encoding: base64'");
+        }
+
+        return errors.Count == start ? new EventHubsDatasetConfig(eventHub, position, encoding, fields) : null;
 
         static PayloadEncoding Bad(List<string> errors, string dataset, string? value)
         {

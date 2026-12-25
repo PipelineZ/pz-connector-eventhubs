@@ -8,6 +8,8 @@ hub:
     drain_in:
       read:
         event_hub: e2e-out
+        fields:
+          name: varchar
 
 files:
   connector: localfiles
