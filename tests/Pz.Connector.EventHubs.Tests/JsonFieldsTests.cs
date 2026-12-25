@@ -94,6 +94,22 @@ public sealed class JsonFieldsTests
         Assert.Equal(2, ((Int64Array)batch.Column("a")).GetValue(1));
     }
 
+    [Theory]
+    [InlineData("int[3]", "[1,2]")]
+    [InlineData("int[2][]", "[[1,2],[1]]")]
+    [InlineData("decimal[]", "[1,0.1234567891]")]
+    [InlineData("struct(a decimal)", "{\"a\":0.1234567891}")]
+    [InlineData("map(varchar, decimal)", "{\"k\":0.1234567891}")]
+    [InlineData("map(decimal, int)", "{\"0.1234567891\":1}")]
+    [InlineData("decimal[]", "[12345678901234567890123456789012345678]")]
+    public void What_the_batch_builder_would_refuse_inside_a_nested_value_is_kept_too(string type, string value)
+    {
+        var body = "{\"n\":" + value + "}";
+        using var batch = Read(new() { ["n"] = type }, "keep", body);
+        Assert.Equal(body, ((StringArray)batch.Column("_invalid")).GetString(0));
+        Assert.True(batch.Column("n").IsNull(0));
+    }
+
     [Fact]
     public void Options_that_cannot_work_are_refused_at_once()
     {

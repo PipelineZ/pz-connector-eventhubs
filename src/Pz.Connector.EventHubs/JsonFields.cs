@@ -88,6 +88,23 @@ internal sealed class JsonFields(IReadOnlyList<JsonField> fields, InvalidMessage
         return null;
     }
 
+    /// <summary>The value as the batch builder will take it, at every depth. The builder refuses a decimal
+    /// with too many digits and a fixed-size list of another length, and by then it is too late to say which
+    /// message it was, or to keep it.</summary>
+    private static object? Fit(object? value, IArrowType type) => (value, type) switch
+    {
+        (null, _) => null,
+        (decimal d, _) => decimal.Round(d, 9) == d ? d : throw new OverflowException(),
+        (SqlDecimal d, _) => Exact(d),
+        (List<object?> items, FixedSizeListType list) => items.Count == list.ListSize
+            ? items.ConvertAll(item => Fit(item, list.ValueDataType)) : throw new FormatException(),
+        (List<object?> items, ListType list) => items.ConvertAll(item => Fit(item, list.ValueDataType)),
+        (Dictionary<string, object?> row, StructType fields) => fields.Fields.ToDictionary(f => f.Name, f => Fit(row[f.Name], f.DataType), StringComparer.Ordinal),
+        (Dictionary<object, object?> entries, MapType map) => entries.ToDictionary(
+            e => Fit(e.Key, map.KeyField.DataType)!, e => Fit(e.Value, map.ValueField.DataType)),
+        _ => value,
+    };
+
     /// <summary>A long decimal at the column's own scale, or a refusal when that would lose a digit.</summary>
     private static SqlDecimal Exact(SqlDecimal value)
     {
@@ -122,12 +139,7 @@ internal sealed class JsonFields(IReadOnlyList<JsonField> fields, InvalidMessage
             return element.GetRawText();
         }
 
-        return ColumnContractType.ValueFromJson(element, field.Type) switch
-        {
-            decimal d when decimal.Round(d, 9) != d => throw new OverflowException(),
-            SqlDecimal d => Exact(d),
-            var value => value,
-        };
+        return Fit(ColumnContractType.ValueFromJson(element, field.Type), field.Type);
     }
 
     /// <summary><paramref name="reserved"/> are the connector's own column names beside the fields.</summary>
