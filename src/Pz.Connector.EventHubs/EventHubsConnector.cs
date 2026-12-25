@@ -33,8 +33,8 @@ public sealed class EventHubsConnector : IConnector, ISourceConnector, ISinkConn
     public string ConnectionConfigSchema => """
         { "type": "object", "required": ["auth"], "properties": {
             "auth": { "enum": ["connection_string", "credential_chain", "service_principal", "managed_identity"] },
-            "connection_string": { "type": "string" }, "namespace": { "type": "string" },
-            "tenant_id": { "type": "string" }, "client_id": { "type": "string" }, "client_secret": { "type": "string" },
+            "connection_string": { "type": "string", "writeOnly": true }, "namespace": { "type": "string" },
+            "tenant_id": { "type": "string" }, "client_id": { "type": "string" }, "client_secret": { "type": "string", "writeOnly": true },
             "consumer_group": { "type": "string" },
             "transport": { "enum": ["amqp_tcp", "amqp_websockets"] },
             "idle_timeout": { "type": "integer", "minimum": 1, "maximum": 3600 } },
